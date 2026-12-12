@@ -1,0 +1,12 @@
+.build/
+build/
+.swiftpm/
+*.xcodeproj/
+.DS_Store
+*.p12
+*.p8
+*.pem
+*.key
+*.cer
+*.keychain-db
+.env

@@ -1,0 +1,118 @@
+name: Release
+
+# Actions › Release › Run workflow, enter the version (e.g. 1.0.1).
+# Runs the tests, then builds, signs and notarizes the app, publishes the
+# GitHub release with appcast and updates the Homebrew cask on main.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, e.g. 1.0.1
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must look like 1.2.3"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::releases come from main"; exit 1; }
+          if gh release view "v$VERSION" >/dev/null 2>&1 \
+             || git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::v$VERSION exists already"; exit 1
+          fi
+
+      - name: Select Xcode
+        run: |
+          XCODE=/Applications/Xcode_27.2.app
+          test -d "$XCODE" || { echo "::error::$XCODE not found"; exit 1; }
+          echo "DEVELOPER_DIR=$XCODE/Contents/Developer" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: swift test
+
+      - name: Import certificate
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          IDENTITY="$(Scripts/import-certificate.sh "$RUNNER_TEMP/signing.keychain-db")"
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Write keys
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          printf '%s' "$SPARKLE_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle.key"
+          {
+            echo "NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8"
+            echo "SPARKLE_KEY_PATH=$RUNNER_TEMP/sparkle.key"
+          } >> "$GITHUB_ENV"
+
+      - name: Build, sign, notarize
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: Scripts/release.sh "$VERSION"
+
+      # The release stays a draft until the cask is on main, so nobody sees a half release.
+      - name: Upload draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "Magic Mount $VERSION" --generate-notes \
+            "build/release/MagicMount-$VERSION.zip" build/release/appcast.xml
+
+      - name: Update cask on main
+        run: |
+          cp Casks/magicmount.rb "$RUNNER_TEMP/magicmount.rb"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch -q origin main
+            git checkout -q -B main origin/main
+            mkdir -p Casks
+            cp "$RUNNER_TEMP/magicmount.rb" Casks/magicmount.rb
+            git add Casks/magicmount.rb
+            if git diff --cached --quiet; then echo "cask unchanged"; exit 0; fi
+            git commit -q -m "Cask: Magic Mount $VERSION"
+            git push -q origin main && exit 0
+            echo "push failed, attempt $attempt"; sleep 5
+          done
+          exit 1
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "v$VERSION" --draft=false --latest
+
+      - name: Remove draft after failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete "v$VERSION" --cleanup-tag --yes 2>/dev/null || true
+
+      - name: Clean up
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -P "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/sparkle.key" 2>/dev/null || true
