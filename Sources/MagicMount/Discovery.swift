@@ -6,28 +6,32 @@ enum Discovery {
     static func shares(on address: ServerAddress, credential: Credential?, password: String?,
                        guest: Bool = false) -> Result<[String], ConnectError> {
         var flags = ["-N"]
-        let host = address.urlHost
-        var target = "//" + host
+        var user: String?
         var typed: String?
         if guest {
             // -g: guest only, no other way to sign in.
             flags = ["-N", "-g"]
+        } else if let credential, credential.isActiveDirectory {
+            guard let ticket = Kerberos.ticket(for: credential, in: Kerberos.tickets()) else { return .failure(.signIn) }
+            user = Kerberos.smbUser(ticket.principal)
         } else if let credential {
             // -f: sign in on its own, don't reuse a session of another user.
             flags = ["-f"]
-            target = "//\(credential.smbutilUser)@\(host)"
+            user = credential.smbutilUser
             typed = password ?? ""
         }
+        if guest || credential?.isActiveDirectory == true { flags.append("-f") }
+        let target = target(on: address, user: user)
         let (status, output) = run(["/usr/bin/smbutil", "view"] + flags + [target], password: typed)
         if status == 0 {
             let names = parse(output)
-            Log.info("\(target) lists \(names.count) shares")
+            Log.info("Server lists \(names.count) shares")
             return .success(names)
         }
         var last = output.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
         // Never log the password, should smbutil ever echo it.
         if let typed, !typed.isEmpty { last = last.replacingOccurrences(of: typed, with: "•••") }
-        Log.error("smbutil view \(target) ended with \(status): \(last)")
+        Log.error("smbutil view ended with \(status)")
         if status == 77 || output.localizedCaseInsensitiveContains("authentication") {
             return .failure(guest ? .guestRejected : .signIn)
         }
@@ -35,6 +39,21 @@ enum Discovery {
             return .failure(.unreachable)
         }
         return .failure(.other(last.isEmpty ? String(localized: "The shares couldn't be listed.") : last))
+    }
+
+    // A server can accept the login but refuse share enumeration (e.g. broken RPC).
+    static func authorize(on address: ServerAddress, credential: Credential, password: String) -> Bool {
+        guard !credential.isActiveDirectory, !password.isEmpty else { return false }
+        let destination = target(on: address, user: credential.smbutilUser)
+        return run(["/usr/bin/smbutil", "view", "-f", "-A", destination], password: password).0 == 0
+    }
+
+    static func target(on address: ServerAddress, user: String?) -> String {
+        // Keep the SMB domain separator, escape URL delimiters in the account name.
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~;"))
+        let login = user?.addingPercentEncoding(withAllowedCharacters: allowed)
+        let port = address.port.map { ":\($0)" } ?? ""
+        return "//" + (login.map { $0 + "@" } ?? "") + address.urlHost + port
     }
 
     /// Disk shares from `smbutil view` output. Hidden ones like `C$` stay out.

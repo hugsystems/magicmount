@@ -30,16 +30,17 @@ enum ShareMatrix {
     }
 
     struct ServerRow: View {
+        @Environment(ShareStore.self) private var store
         @Binding var server: Server
         let names: [String]
 
         var body: some View {
             HStack(spacing: 0) {
                 HStack(spacing: 6) {
-                    Text(verbatim: server.title.isEmpty ? "Server" : server.title).fontWeight(.semibold)
+                    Text(verbatim: server.title.isEmpty ? "Server" : store.profileName(server)).fontWeight(.semibold)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .help(server.title)
+                        .help(store.profileName(server))
                     if server.needsUser {
                         Text("User Missing").foregroundStyle(.orange)
                     }
@@ -65,6 +66,7 @@ enum ShareMatrix {
     }
 
     struct Row: View {
+        @Environment(ShareStore.self) private var store
         @Binding var server: Server
         let name: String
 
@@ -77,14 +79,22 @@ enum ShareMatrix {
                         .help(name)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Toggle(name, isOn: ShareMatrix.use(name, of: $server))
-                    .labelsHidden()
-                    .disabled(server.usesAllShares)
-                    .frame(width: ShareMatrix.columnWidth)
-                Toggle(name, isOn: ShareMatrix.automatic(name, of: $server))
-                    .labelsHidden()
-                    .disabled(server.connectsAllAutomatically || !server.isChosen(name))
-                    .frame(width: ShareMatrix.columnWidth)
+                if store.servers.contains(where: { $0.id == server.id && $0.address == server.address &&
+                    $0.credentialID == server.credentialID && $0.signsInAsGuest == server.signsInAsGuest }),
+                   store.state(of: ServerShare(serverID: server.id, name: name, url: nil)) == .noAccess {
+                    Label("No Access", systemImage: "lock")
+                        .foregroundStyle(.secondary)
+                        .frame(width: ShareMatrix.columnWidth * 2)
+                } else {
+                    Toggle(name, isOn: ShareMatrix.use(name, of: $server))
+                        .labelsHidden()
+                        .disabled(server.usesAllShares)
+                        .frame(width: ShareMatrix.columnWidth)
+                    Toggle(name, isOn: ShareMatrix.automatic(name, of: $server))
+                        .labelsHidden()
+                        .disabled(server.connectsAllAutomatically || !server.isChosen(name))
+                        .frame(width: ShareMatrix.columnWidth)
+                }
             }
             .toggleStyle(.checkbox)
         }

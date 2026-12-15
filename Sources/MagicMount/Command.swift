@@ -15,9 +15,22 @@ enum Command: Equatable {
     case addShare(server: String, share: String)
     case removeShare(server: String, share: String)
     case setShareAutomatic(server: String, share: String, isOn: Bool)
+    case listExternal
+    case adopt(path: String, user: String?)
     case listUsers
-    /// The password comes through stdin or a prompt, never the arguments.
-    case addUser(String)
+    case ticket(String, request: Bool)
+    /// The password comes through stdin, never the arguments.
+    case addUser(String, UserOptions = UserOptions())
+    case editUser(String, UserOptions)
+
+    struct UserOptions: Equatable {
+        var activeDirectory: Bool?
+        var controller: String?
+        var useDomain = false
+        var renew: Bool?
+        var newName: String?
+    }
+
     case setPassword(String)
     case removeUser(String)
     case importFile(String, parts: ConfigParts)
@@ -59,7 +72,6 @@ enum Command: Equatable {
         case menuBarIcon = "menu-bar-icon"
         case startAtLogin = "start-at-login"
         case disconnectOnQuit = "disconnect-on-quit"
-        case disconnectWhenLost = "disconnect-when-lost"
         case autoUpdate = "auto-update"
     }
 
@@ -67,6 +79,7 @@ enum Command: Equatable {
     var needsPassword: Bool {
         switch self {
         case .addUser, .setPassword: true
+        case .editUser(_, let options): options.newName != nil
         default: false
         }
     }
@@ -74,7 +87,7 @@ enum Command: Equatable {
     /// The first words that make the binary act as a command line tool instead of the app.
     static let words: Set<String> = [
         "help", "--help", "-h", "version", "--version", "status", "list", "connect", "disconnect",
-        "shares", "server", "share", "user", "users", "import", "export", "set", "settings",
+        "shares", "server", "share", "user", "users", "ticket", "external", "import", "export", "set", "settings",
         "diagnostics", "log", "sidebar", "update", "quit",
     ]
 
@@ -107,6 +120,19 @@ enum Command: Equatable {
             return try server(args)
         case "share":
             return try share(args)
+        case "external":
+            if args.isEmpty || (args.count == 1 && args[0].lowercased() == "list") { return .listExternal }
+            guard args.first?.lowercased() == "adopt",
+                  args.count == 2 || (args.count == 4 && args[2] == "--user" && !args[3].hasPrefix("-")),
+                  !args[1].isEmpty else {
+                throw ParseError("Usage: magicmount external list | external adopt <mount-path> [--user NAME]")
+            }
+            return .adopt(path: args[1], user: args.count == 4 ? args[3] : nil)
+        case "ticket":
+            guard args.count == 2, ["status", "request"].contains(args[0].lowercased()) else {
+                throw ParseError("Usage: magicmount ticket status|request <name>")
+            }
+            return .ticket(args[1], request: args[0].lowercased() == "request")
         case "user", "users":
             return try user(word == "users" && args.isEmpty ? ["list"] : args)
         case "import", "export":
@@ -166,6 +192,11 @@ enum Command: Equatable {
             guard let address = rest.first, !address.hasPrefix("-") else {
                 throw ParseError("Usage: magicmount server add <address> [--user NAME | --guest | --macos] [--share NAME]… [--auto on|off] [--add-new on|off]")
             }
+            let normalized = address.replacingOccurrences(of: "\\", with: "/")
+            let authority = normalized.components(separatedBy: "://").last?.split(separator: "/").first
+            guard authority?.contains("@") != true else {
+                throw ParseError("Use --user NAME instead of credentials in the server address.")
+            }
             return .addServer(address: address, options: try options(Array(rest.dropFirst())))
         case "edit":
             guard let name = rest.first, !name.hasPrefix("-") else {
@@ -184,10 +215,13 @@ enum Command: Equatable {
         var index = 0
         func value() throws -> String {
             index += 1
-            guard index < args.count else { throw ParseError("\(args[index - 1]) needs a value.") }
+            guard index < args.count, !args[index].hasPrefix("--"), !args[index].isEmpty else { throw ParseError("\(args[index - 1]) needs a value.") }
             return args[index]
         }
         while index < args.count {
+            if options.signIn != nil && ["--user", "--guest", "--macos"].contains(args[index]) {
+                throw ParseError("Specify only one of --user, --guest or --macos.")
+            }
             switch args[index] {
             case "--user": options.signIn = .user(try value())
             case "--guest": options.signIn = .guest
@@ -218,16 +252,51 @@ enum Command: Equatable {
     }
 
     private static func user(_ args: [String]) throws -> Command {
-        guard let sub = args.first else { throw ParseError("Usage: magicmount user list|add|password|remove …") }
+        guard let sub = args.first else { throw ParseError("Usage: magicmount user list|add|edit|password|remove …") }
         let rest = Array(args.dropFirst())
         switch sub.lowercased() {
         case "list":
             try none(rest)
             return .listUsers
-        case "add": return .addUser(try one(rest, "user add <name>"))
+        case "add", "edit":
+            let adding = sub.lowercased() == "add"
+            guard let name = rest.first, !name.hasPrefix("-") else {
+                throw ParseError("Usage: magicmount user \(sub) <name> [options]")
+            }
+            var options = UserOptions()
+            var args = rest.dropFirst()
+            func value() throws -> String {
+                guard let text = args.popFirst(), !text.hasPrefix("-"),
+                      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw ParseError("Missing user option value.")
+                }
+                return text
+            }
+            while let option = args.popFirst() {
+                switch option {
+                case "--ad" where options.activeDirectory == nil: options.activeDirectory = true
+                case "--standard" where !adding && options.activeDirectory == nil: options.activeDirectory = false
+                case "--name" where !adding && options.newName == nil: options.newName = try value()
+                case "--domain" where options.controller == nil:
+                    options.controller = try value()
+                    options.useDomain = true
+                case "--dc" where options.controller == nil:
+                    let host = try value()
+                    options.controller = host.lowercased() == "auto" ? "" : host
+                case "--auto-renew" where options.renew == nil:
+                    options.renew = try flag(value())
+                default: throw ParseError("Invalid or repeated user option. Run magicmount help.")
+                }
+            }
+            if (options.controller != nil || options.renew != nil) && !(options.activeDirectory ?? !adding) {
+                throw ParseError("--domain, --dc and --auto-renew require an Active Directory user.")
+            }
+            if adding { return .addUser(name, options) }
+            guard options != UserOptions() else { throw ParseError("Specify a user option to change.") }
+            return .editUser(name, options)
         case "password": return .setPassword(try one(rest, "user password <name>"))
         case "remove": return .removeUser(try one(rest, "user remove <name>"))
-        default: throw ParseError("Unknown user command \u{201C}\(sub)\u{201D}. Use list, add, password or remove.")
+        default: throw ParseError("Unknown user command \u{201C}\(sub)\u{201D}. Use list, add, edit, password or remove.")
         }
     }
 
@@ -256,6 +325,7 @@ enum Command: Equatable {
       status [--json]                     Servers, shares and their state
       connect [--all | <server> [<share>]]
       disconnect [--all | <server> [<share>]]
+      For multiple profiles use <server>#<user> or <server>#<UUID> from status.
       shares <server>                     List the shares a server offers
 
       server add <address> [options]      Options: --user NAME | --guest | --macos,
@@ -265,10 +335,18 @@ enum Command: Equatable {
       share remove <server> <share>
       share auto <server> <share> on|off  Auto-Mount: connect this share on its own
 
+      external list                       List unmanaged SMB mounts
+      external adopt <mount-path> [--user NAME]
+
       user list
-      user add <name>                     Asks for the password (or reads it from stdin)
+      user add <name> [--ad] [options]    Reads the password from stdin
+      user edit <name> [--name NAME] [--ad | --standard] [options]
+                                          AD: name@domain.example, --domain DOMAIN or --dc HOST|auto, --auto-renew on|off
+                                          --name requires a fresh password from stdin
       user password <name>
       user remove <name>
+      ticket status <name>                Show the current Kerberos ticket and last error
+      ticket request <name>               Request a ticket using the saved password
 
       import [--servers] [--settings] <file.magicmount>
       export [--servers] [--settings] [--no-users] [file.magicmount]
@@ -278,7 +356,6 @@ enum Command: Equatable {
       set menu-bar-icon on|off
       set start-at-login on|off
       set disconnect-on-quit on|off
-      set disconnect-when-lost on|off     Unmount when a server stops answering
       set auto-update on|off              Check for updates once a day
 
       sidebar <server> <share>            Help adding a share to the Finder sidebar

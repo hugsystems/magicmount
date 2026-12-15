@@ -40,7 +40,14 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 # Inside out: Sparkle's helpers, the framework, then the app. A real identity gets a secure timestamp.
 IDENTITY="${SIGN_IDENTITY:--}"
 TIMESTAMP=--timestamp; [ "$IDENTITY" = "-" ] && TIMESTAMP=--timestamp=none
-sign() { codesign --force --options runtime "$TIMESTAMP" --sign "$IDENTITY" "$@"; }
+sign() {
+  # Ad hoc binaries have no Team ID for hardened runtime library validation.
+  if [ "$IDENTITY" = "-" ]; then
+    codesign --force --timestamp=none --sign - "$@"
+  else
+    codesign --force --options runtime "$TIMESTAMP" --sign "$IDENTITY" "$@"
+  fi
+}
 FW="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
 sign "$FW/XPCServices/Installer.xpc"
 sign --preserve-metadata=entitlements "$FW/XPCServices/Downloader.xpc"
@@ -48,5 +55,6 @@ sign "$FW/Autoupdate"
 sign "$FW/Updater.app"
 sign "$APP/Contents/Frameworks/Sparkle.framework"
 sign "$APP"
-codesign --verify --strict "$APP"
+codesign --verify --deep --strict "$APP"
+"$APP/Contents/MacOS/MagicMount" help >/dev/null
 echo "Built $APP"

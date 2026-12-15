@@ -19,6 +19,85 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(command, .addServer(address: "nas", options: options))
     }
 
+    func testServerSignInMustBeUnambiguous() {
+        for options in [["--guest", "--user", "anna"], ["--user", "--macos"], ["--user", "a", "--user", "b"]] {
+            XCTAssertThrowsError(try Command.parse(["server", "add", "nas"] + options))
+        }
+        XCTAssertThrowsError(try Command.parse(["server", "add", "smb://anna:secret@nas/docs"]))
+    }
+
+    func testDomainAndControllerAreExclusive() throws {
+        let name = "alex@example.com"
+        let add = try Command.parse(["user", "add", name, "--ad", "--domain", "ad.example.com"])
+        XCTAssertEqual(add, .addUser(name, .init(activeDirectory: true, controller: "ad.example.com", useDomain: true)))
+        XCTAssertThrowsError(try Command.parse(["user", "edit", name, "--domain", "ad.example.com", "--dc", "dc01"]))
+        XCTAssertThrowsError(try Command.parse(["user", "add", name, "--domain", "ad.example.com"]))
+    }
+
+    func testDirectoryOptions() throws {
+        let name = "anna@ad.example.com"
+        let add = try Command.parse(["user", "add", name, "--ad", "--dc", "dc.example.com", "--auto-renew", "off"])
+        XCTAssertEqual(add, .addUser(name, .init(activeDirectory: true, controller: "dc.example.com", renew: false)))
+        XCTAssertTrue(add.needsPassword)
+        let edit = try Command.parse(["user", "edit", name, "--dc", "auto", "--auto-renew", "on"])
+        XCTAssertEqual(edit, .editUser(name, .init(controller: "", renew: true)))
+        XCTAssertFalse(edit.needsPassword)
+        XCTAssertThrowsError(try Command.parse(["user", "add", name, "--dc", "dc.example.com"]))
+        XCTAssertThrowsError(try Command.parse(["user", "edit", name, "--dc", "--ad"]))
+        XCTAssertThrowsError(try Command.parse(["user", "add", name, "--ad", "--password", "secret"]))
+        XCTAssertThrowsError(try Command.parse(["user", "edit", name]))
+    }
+
+    func testTicketCommands() throws {
+        XCTAssertEqual(try Command.parse(["ticket", "status", "anna"]), .ticket("anna", request: false))
+        XCTAssertEqual(try Command.parse(["ticket", "request", "anna"]), .ticket("anna", request: true))
+        XCTAssertThrowsError(try Command.parse(["ticket", "request", "anna", "secret"]))
+    }
+
+    @MainActor
+    func testInvalidDirectoryInputAndTicketErrors() async {
+        let defaults = scratchDefaults()
+        let system = FakeSystem()
+        let store = ShareStore(defaults: defaults, system: system)
+        let runner = CommandRunner(store: store, settings: AppSettings(defaults: defaults),
+                                   showSettings: { _ in }, applyMenuBarIcon: {})
+        for args in [["user", "add", "anna", "--ad"],
+                     ["user", "add", "anna@ad.example.com", "--ad", "--dc", "bad/host"]] {
+            let result = await runner.run(.init(arguments: args, password: "example"))
+            XCTAssertEqual(result.status, CLI.Exit.failed)
+        }
+        XCTAssertTrue(system.passwords.value.isEmpty)
+        let user = Credential(user: "anna")
+        XCTAssertTrue(store.save(user, password: "example"))
+        for args in [["ticket", "request", "anna"], ["ticket", "status", "missing"],
+                     ["user", "edit", "anna", "--auto-renew", "off"]] {
+            let result = await runner.run(.init(arguments: args))
+            XCTAssertEqual(result.status, CLI.Exit.failed)
+        }
+        XCTAssertEqual(store.credentials, [user])
+    }
+
+    @MainActor
+    func testRenameRequiresFreshPassword() async throws {
+        let defaults = scratchDefaults()
+        let system = FakeSystem()
+        let store = ShareStore(defaults: defaults, system: system)
+        let runner = CommandRunner(store: store, settings: AppSettings(defaults: defaults),
+                                   showSettings: { _ in }, applyMenuBarIcon: {})
+        let original = Credential(user: "anna")
+        XCTAssertTrue(store.save(original, password: "old"))
+        let args = ["user", "edit", "anna", "--name", "alex"]
+        XCTAssertTrue(try Command.parse(args).needsPassword)
+        let missing = await runner.run(.init(arguments: args))
+        XCTAssertEqual(missing.status, CLI.Exit.failed)
+        XCTAssertEqual(store.credentials, [original])
+        let updated = await runner.run(.init(arguments: args, password: "replacement"))
+        XCTAssertEqual(updated.status, CLI.Exit.ok)
+        XCTAssertEqual(store.credential(named: "alex")?.id, original.id)
+        XCTAssertEqual(system.passwords.value[original.id], "replacement")
+        XCTAssertFalse(updated.output.contains("replacement"))
+    }
+
     func testPasswordNeverInArguments() throws {
         XCTAssertTrue(try Command.parse(["user", "add", "anna"]).needsPassword)
         XCTAssertThrowsError(try Command.parse(["user", "add", "anna", "secret"]))
@@ -31,7 +110,7 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(try Command.parse(["set", "menu-bar-icon", "off"]), .setting(.menuBarIcon, false))
         XCTAssertEqual(try Command.parse(["set", "auto-update", "on"]), .setting(.autoUpdate, true))
         XCTAssertEqual(try Command.parse(["update"]), .checkForUpdates)
-        XCTAssertEqual(try Command.parse(["set", "disconnect-when-lost", "off"]), .setting(.disconnectWhenLost, false))
+        XCTAssertThrowsError(try Command.parse(["set", "disconnect-when-lost", "off"]))
         XCTAssertEqual(try Command.parse(["set"]), .listSettings)
         XCTAssertEqual(try Command.parse(["settings"]), .showSettings(.general))
         XCTAssertEqual(try Command.parse(["settings", "Users"]), .showSettings(.users))
@@ -62,6 +141,94 @@ final class CommandTests: XCTestCase {
 }
 
 final class CLITests: XCTestCase {
+    @MainActor
+    func testProfileCLI() async throws {
+        let defaults = scratchDefaults()
+        let store = ShareStore(defaults: defaults, system: FakeSystem())
+        let runner = CommandRunner(store: store, settings: AppSettings(defaults: defaults),
+                                   showSettings: { _ in }, applyMenuBarIcon: {})
+        for name in ["a", "b"] {
+            XCTAssertTrue(store.save(Credential(user: name), password: "fixture"))
+            let add = await runner.run(.init(arguments: ["server", "add", "nas", "--user", name, "--share", "Media"]))
+            XCTAssertEqual(add.status, CLI.Exit.ok, add.output)
+        }
+        for args in [["server", "remove", "nas"], ["server", "add", "nas:445", "--user", "a"],
+                     ["server", "edit", "nas#b", "--user", "a"]] {
+            let result = await runner.run(.init(arguments: args))
+            XCTAssertNotEqual(result.status, CLI.Exit.ok)
+        }
+        let stop = await runner.run(.init(arguments: ["disconnect", "nas#b"]))
+        XCTAssertEqual(stop.status, CLI.Exit.ok)
+        XCTAssertEqual(store.managed.values.map(\.user), ["a"])
+    }
+
+    @MainActor
+    func testConnectionResultsAndDefaultSignIn() async throws {
+        let defaults = scratchDefaults()
+        let system = FakeSystem()
+        let store = ShareStore(defaults: defaults, system: system)
+        let runner = CommandRunner(store: store, settings: AppSettings(defaults: defaults),
+                                   showSettings: { _ in }, applyMenuBarIcon: {})
+        XCTAssertTrue(store.save(Credential(user: "unused"), password: "example"))
+        system.mountCodes.value = ["Denied": EACCES, "Cancelled": ECANCELED]
+        let add = await runner.run(.init(arguments: ["server", "add", "nas", "--share", "OK", "--share", "Denied"]))
+        XCTAssertEqual(add.status, CLI.Exit.failed)
+        let server = try XCTUnwrap(store.server(named: "nas"))
+        XCTAssertNil(server.credentialID)
+        for args in [["connect", "nas"], ["connect", "--all"], ["connect", "nas", "Denied"],
+                     ["share", "add", "nas", "Cancelled"], ["connect", "nas", "Cancelled"]] {
+            let result = await runner.run(.init(arguments: args))
+            XCTAssertEqual(result.status, CLI.Exit.failed, result.output)
+        }
+        let ok = await runner.run(.init(arguments: ["connect", "nas", "OK"]))
+        XCTAssertEqual(ok.status, CLI.Exit.ok, ok.output)
+        let status = await runner.run(.init(arguments: ["status", "--json"]))
+        XCTAssertTrue(status.output.contains(#""errorCode" : "noAccess""#))
+    }
+
+    @MainActor
+    func testTimeoutAndEmptyServerFail() async {
+        let defaults = scratchDefaults()
+        let system = FakeSystem()
+        let store = ShareStore(defaults: defaults, system: system)
+        var runner = CommandRunner(store: store, settings: AppSettings(defaults: defaults),
+                                   showSettings: { _ in }, applyMenuBarIcon: {})
+        store.update(Server(address: "empty"))
+        let empty = await runner.run(.init(arguments: ["connect", "empty"]))
+        XCTAssertEqual(empty.status, CLI.Exit.failed)
+        runner.jobTimeout = .zero
+        let timeout = await runner.run(.init(arguments: ["connect", "empty"]))
+        XCTAssertEqual(timeout.status, CLI.Exit.failed)
+        XCTAssertTrue(timeout.output.contains("Timed out"))
+        XCTAssertLessThan(CLI.handlerTimeout, CLI.timeout)
+    }
+
+    @MainActor
+    func testExternalMountSelection() async throws {
+        let defaults = scratchDefaults()
+        let system = FakeSystem()
+        let store = ShareStore(defaults: defaults, system: system)
+        let runner = CommandRunner(store: store, settings: AppSettings(defaults: defaults),
+                                   showSettings: { _ in }, applyMenuBarIcon: {})
+        XCTAssertTrue(store.save(Credential(user: "unused"), password: "example"))
+        let path = "/Volumes/Team Data"
+        system.mounted.value = [try XCTUnwrap(Volumes.parse(from: "//anna@nas:8445/Team%20Data", on: path))]
+        let list = await runner.run(.init(arguments: ["external", "list"]))
+        XCTAssertEqual(list.status, CLI.Exit.ok)
+        XCTAssertTrue(list.output.contains("nas:8445"))
+        XCTAssertTrue(list.output.contains("anna"))
+        XCTAssertTrue(list.output.contains(path))
+        let missing = await runner.run(.init(arguments: ["external", "adopt", path, "--user", "missing"]))
+        XCTAssertEqual(missing.status, CLI.Exit.failed)
+        XCTAssertTrue(store.servers.isEmpty)
+        let added = await runner.run(.init(arguments: ["external", "adopt", path]))
+        XCTAssertEqual(added.status, CLI.Exit.ok, added.output)
+        XCTAssertNil(try XCTUnwrap(store.server(named: "nas:8445")).credentialID)
+        let again = await runner.run(.init(arguments: ["external", "adopt", path]))
+        XCTAssertEqual(again.status, CLI.Exit.failed)
+        XCTAssertThrowsError(try Command.parse(["external", "adopt", path, "--password", "secret"]))
+    }
+
     func testRelativePathsStartWhereTyped() {
         XCTAssertEqual(CLI.resolve("a.magicmount", in: "/Users/x/Desktop").path, "/Users/x/Desktop/a.magicmount")
         XCTAssertEqual(CLI.resolve("../b", in: "/Users/x/Desktop").path, "/Users/x/b")
@@ -114,7 +281,7 @@ final class ConfigFileTests: XCTestCase {
 final class ConfigPartsTests: XCTestCase {
     func testSettingsRoundTrip() throws {
         let both = ConfigFile(servers: [ConfigFile.Entry(address: "nas")],
-                              settings: .init(startAtLogin: true, disconnectOnQuit: false, disconnectWhenLost: false,
+                              settings: .init(startAtLogin: true, disconnectOnQuit: false,
                                               showMenuBarIcon: true, language: "de"))
         XCTAssertEqual(try ConfigFile.read(both.data()), both)
         let onlySettings = ConfigFile(settings: .init(language: "en"))
@@ -276,6 +443,37 @@ final class ImportTests: XCTestCase {
         store.importServers([all])
         XCTAssertFalse(store.servers[0].usesAllShares, "a file with every share sets the server")
         XCTAssertTrue(store.servers[0].connectsAutomatically("B"))
+    }
+
+    func testSavedProfilesNeedSeparateConsent() throws {
+        let store = makeStore()
+        for name in ["anna", "bob"] {
+            XCTAssertTrue(store.save(Credential(user: name), password: "fixture"))
+        }
+        let entries = [entry("nas.invalid", .user, user: "anna"), entry("nas.invalid", .user, user: "bob")]
+        let result = store.importServers(entries)
+        XCTAssertEqual(result.promptIDs.count, 2)
+        XCTAssertTrue(store.servers.allSatisfy(\.needsUser))
+        let anna = try XCTUnwrap(result.promptIDs[result.needUser[0]])
+        let bob = try XCTUnwrap(result.promptIDs[result.needUser[1]])
+        XCTAssertTrue(store.signIn("anna", password: "", servers: [anna]))
+        XCTAssertFalse(store.signIn("anna", password: "", servers: [bob]))
+        XCTAssertTrue(store.servers[1].needsUser)
+        XCTAssertTrue(store.signIn("bob", password: "", servers: [bob]))
+        XCTAssertEqual(store.server(named: "nas.invalid#anna")?.id, anna)
+        XCTAssertEqual(store.server(named: "nas.invalid#bob")?.id, bob)
+        let file = ConfigFile(servers: store.exportServers())
+        XCTAssertEqual(try ConfigFile.read(file.data()).version, 3)
+        XCTAssertEqual(file.keepingProfiles(["1": ["A"]]).servers?.compactMap(\.user), ["bob"])
+    }
+
+    func testProfileImport() {
+        let store = makeStore()
+        let entries = [entry("nas.invalid", .user, user: "anna"), entry("nas.invalid", .user, user: "bob")]
+        store.importServers(entries)
+        store.importServers(entries.reversed())
+        XCTAssertEqual(store.servers.count, 2)
+        XCTAssertEqual(Set(store.exportServers().compactMap(\.user)), ["anna", "bob"])
     }
 
     func testMostUsedUser() {

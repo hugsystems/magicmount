@@ -135,7 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Optionally disconnects every share before quitting. Waits at most 10 seconds.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard appSettings.disconnectsOnQuit, store.hasConnectedShare, !isTerminating else {
+        guard appSettings.disconnectsOnQuit, store.hasConnectedShare || !store.busy.isEmpty || store.isSigningIn, !isTerminating else {
             cliServer?.stop()
             return .terminateNow
         }
@@ -184,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         guard panel.runModal() == .OK, let url = panel.url, choice.hasChoice else { return }
         appSettings.exportParts = choice.parts
-        let file = ConfigTransfer.export(choice.parts, store: store, settings: appSettings).keeping(servers: choice.selection)
+        let file = ConfigTransfer.export(choice.parts, store: store, settings: appSettings).keepingProfiles(choice.selection)
         do {
             try file.data().write(to: url, options: .atomic)
             Log.info("Exported \(ConfigTransfer.describe(file)) to \(url.lastPathComponent)")
@@ -209,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         for group in groups {
             let answer = SignInPrompt.ask(servers: group.servers, user: group.user, store: store)
-            if let answer, !store.signIn(answer.name, password: answer.password, servers: group.servers) {
+            if let answer, !store.signIn(answer.name, password: answer.password, servers: group.servers.compactMap { result.promptIDs[$0] }) {
                 KeychainAlert.show(user: answer.name)
                 missing.needUser += group.servers
             } else if answer == nil {
@@ -220,7 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let credential = store.credential(named: name), !store.hasPassword(credential) else { continue }
             let titles = store.servers(using: credential).map(\.title)
             let answer = SignInPrompt.ask(servers: titles, user: name, store: store)
-            if let answer, !store.signIn(answer.name, password: answer.password, servers: titles, replacing: name) {
+            if let answer, !store.signIn(answer.name, password: answer.password, servers: store.servers(using: credential).map(\.id), replacing: name) {
                 KeychainAlert.show(user: answer.name)
                 missing.needPassword.append(name)
             } else if answer == nil {
@@ -288,7 +288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard alert.runModal() == .alertFirstButtonReturn, choice.hasChoice else { return }
 
         appSettings.hasOnboarded = true
-        let result = ConfigTransfer.importFile(file.keeping(servers: choice.selection), parts: choice.parts,
+        let result = ConfigTransfer.importFile(file.keepingProfiles(choice.selection), parts: choice.parts,
                                                store: store, settings: appSettings)
         statusMenu?.applyVisibility()
         // Users and passwords first, then the summary says what is still missing.
@@ -337,7 +337,7 @@ final class PartsChoice: NSObject {
     init(parts: ConfigParts, available: ConfigParts, servers: [ConfigFile.Entry] = []) {
         self.parts = parts.intersection(available)
         hasServers = !servers.isEmpty
-        for entry in servers { selection[entry.address] = Set(entry.shares) }
+        for (index, entry) in servers.enumerated() { selection[String(index)] = Set(entry.shares) }
         let stack = Self.column(spacing: 6)
         stack.edgeInsets = NSEdgeInsets(top: 10, left: 20, bottom: 10, right: 20)
         view = stack
@@ -347,17 +347,17 @@ final class PartsChoice: NSObject {
             stack.addArrangedSubview(partBox(String(localized: "Servers"), .servers))
             if hasServers {
                 let tree = Self.column(spacing: 4)
-                for entry in servers {
-                    let title = ServerAddress(entry.address)?.title ?? entry.address
+                for (index, entry) in servers.enumerated() {
+                    let title = (ServerAddress(entry.address)?.title ?? entry.address) + " · " + (entry.user ?? entry.signIn.rawValue)
                     let box = NSButton(checkboxWithTitle: title, target: self, action: #selector(toggleServer(_:)))
                     box.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
                     box.state = .on
-                    serverBoxes.append((box, entry.address))
+                    serverBoxes.append((box, String(index)))
                     tree.addArrangedSubview(Self.indented(box, by: 20))
                     for share in entry.shares {
                         let shareBox = NSButton(checkboxWithTitle: share, target: self, action: #selector(toggleShare(_:)))
                         shareBox.state = .on
-                        shareBoxes.append((shareBox, entry.address, share))
+                        shareBoxes.append((shareBox, String(index), share))
                         tree.addArrangedSubview(Self.indented(shareBox, by: 40))
                     }
                 }
