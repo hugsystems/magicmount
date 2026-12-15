@@ -1,6 +1,6 @@
 cask "magicmount" do
-  version "1.0.0"
-  sha256 "fbfb6dcd6cab6124896214936a3664e85e2e692a670992309ecf21b7b4e94505"
+  version "1.1.0"
+  sha256 "1079ef09cfe02915b16b1176a5cb40f6d2365f0fa8800d159e9d6d4c4e819a6a"
 
   url "https://github.com/hugsystems/magicmount/releases/download/v#{version}/MagicMount-#{version}.zip"
   name "Magic Mount"
