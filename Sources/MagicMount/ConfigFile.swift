@@ -28,15 +28,24 @@ struct ConfigFile: Codable, Equatable {
     static let typeIdentifier = "systems.hug.magicmount.config"
 
     var format = "magicmount"
-    var version = 1
-    var servers: [Entry]?
+    private(set) var version: Int
+    var servers: [Entry]? {
+        didSet { version = Self.requiredVersion(for: servers) }
+    }
+
+    // 1.0.0 ignores unknown account fields but rejects files above version 1.
+    private static func requiredVersion(for servers: [Entry]?) -> Int {
+        let keys = (servers ?? []).compactMap { ServerAddress($0.address)?.key }
+        if Set(keys).count != keys.count { return 3 }
+        return servers?.contains { $0.activeDirectory == true } == true ? 2 : 1
+    }
+
     var settings: Settings?
 
     /// Only what is set here changes on import.
     struct Settings: Codable, Equatable {
         var startAtLogin: Bool? = nil
         var disconnectOnQuit: Bool? = nil
-        var disconnectWhenLost: Bool? = nil
         var showMenuBarIcon: Bool? = nil
         /// `system`, `de` or `en`.
         var language: String? = nil
@@ -47,6 +56,8 @@ struct ConfigFile: Codable, Equatable {
         /// `macos`, `guest` or `user`.
         var signIn = SignIn.macOS
         var user: String?
+        var activeDirectory: Bool?
+        var renewsTicket: Bool?
         var shares: [String] = []
         var connectAutomatically = true
         /// Shares that connect on their own while `connectAutomatically` is off.
@@ -70,13 +81,15 @@ struct ConfigFile: Codable, Equatable {
         }
 
         enum CodingKeys: String, CodingKey {
-            case address, signIn, user, shares, connectAutomatically, automaticShares, addsNewShares
+            case address, signIn, user, activeDirectory, renewsTicket, shares, connectAutomatically, automaticShares, addsNewShares
         }
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             address = try container.decode(String.self, forKey: .address)
             user = try container.decodeIfPresent(String.self, forKey: .user)
+            activeDirectory = try container.decodeIfPresent(Bool.self, forKey: .activeDirectory)
+            renewsTicket = try container.decodeIfPresent(Bool.self, forKey: .renewsTicket)
             let signIn = try container.decodeIfPresent(String.self, forKey: .signIn)
             self.signIn = signIn.flatMap(SignIn.init(rawValue:)) ?? (user == nil ? .macOS : .user)
             shares = try container.decodeIfPresent([String].self, forKey: .shares) ?? []
@@ -87,6 +100,7 @@ struct ConfigFile: Codable, Equatable {
     }
 
     init(servers: [Entry]? = nil, settings: Settings? = nil) {
+        version = Self.requiredVersion(for: servers)
         self.servers = servers
         self.settings = settings
     }
@@ -101,6 +115,7 @@ struct ConfigFile: Codable, Equatable {
         version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
         servers = try container.decodeIfPresent([Entry].self, forKey: .servers)
         settings = try container.decodeIfPresent(Settings.self, forKey: .settings)
+        version = max(version, Self.requiredVersion(for: servers))
     }
 
     enum ReadError: LocalizedError {
@@ -123,7 +138,7 @@ struct ConfigFile: Codable, Equatable {
             throw ReadError.notMagicMount
         }
         guard file.format == "magicmount" else { throw ReadError.notMagicMount }
-        guard file.version <= 1 else { throw ReadError.newerVersion }
+        guard file.version <= 3 else { throw ReadError.newerVersion }
         return file
     }
 
@@ -143,6 +158,7 @@ struct ImportResult: Equatable {
     /// Servers from a file without user names; they need one before they connect.
     var needUser: [String] = []
     /// A user name from the file, offered in the question, by server.
+    var promptIDs: [String: UUID] = [:]
     var suggestedUsers: [String: String] = [:]
     /// Entries without a valid server address, left out.
     var skipped: [String] = []
@@ -193,6 +209,14 @@ extension ConfigFile.Entry {
 }
 
 extension ConfigFile {
+    func keepingProfiles(_ selection: [String: Set<String>]) -> ConfigFile {
+        var file = self
+        file.servers = servers?.enumerated().compactMap { index, entry in
+            selection[String(index)].map { entry.keeping($0) }
+        }
+        return file
+    }
+
     /// Only the chosen servers, by address, each with its chosen shares.
     func keeping(servers selection: [String: Set<String>]) -> ConfigFile {
         var file = self

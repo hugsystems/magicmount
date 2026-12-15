@@ -31,6 +31,16 @@
         }
       }
     },
+    "Active Directory": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active Directory"
+          }
+        }
+      }
+    },
     "Add": {
       "localizations": {
         "de": {
@@ -81,6 +91,16 @@
         }
       }
     },
+    "Add User": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Benutzer hinzufügen"
+          }
+        }
+      }
+    },
     "Add share by name": {
       "localizations": {
         "de": {
@@ -107,16 +127,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Zur Finder-Seitenleiste hinzufügen"
-          }
-        }
-      }
-    },
-    "Add User": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Benutzer hinzufügen"
           }
         }
       }
@@ -171,6 +181,16 @@
         }
       }
     },
+    "Automatic": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatisch"
+          }
+        }
+      }
+    },
     "Cancel": {
       "localizations": {
         "de": {
@@ -217,6 +237,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nach Updates suchen …"
+          }
+        }
+      }
+    },
+    "Check the connection and the account for this server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prüfe die Verbindung und das Konto für diesen Server."
+          }
+        }
+      }
+    },
+    "Check the saved user name and password in Users.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prüfe unter „Benutzer“ den gesicherten Benutzernamen und das Passwort."
           }
         }
       }
@@ -331,6 +371,16 @@
         }
       }
     },
+    "Could not get a Kerberos ticket. Check the user name and domain controller.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein Kerberos-Ticket erhalten. Prüfe den Benutzernamen und den Domänencontroller."
+          }
+        }
+      }
+    },
     "Cut": {
       "localizations": {
         "de": {
@@ -391,22 +441,22 @@
         }
       }
     },
-    "Disconnect When Unreachable": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bei Verbindungsverlust trennen"
-          }
-        }
-      }
-    },
     "Documents": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Dokumente"
+          }
+        }
+      }
+    },
+    "Domain Controller": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Domänencontroller"
           }
         }
       }
@@ -491,6 +541,16 @@
         }
       }
     },
+    "External Shares": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Externe Freigaben"
+          }
+        }
+      }
+    },
     "Favorites": {
       "localizations": {
         "de": {
@@ -511,12 +571,32 @@
         }
       }
     },
+    "For Active Directory, use the full server name, such as files.example.com.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verwende für Active Directory den vollständigen Servernamen, etwa files.example.com."
+          }
+        }
+      }
+    },
     "General": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Allgemein"
+          }
+        }
+      }
+    },
+    "Get Ticket": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ticket anfordern"
           }
         }
       }
@@ -581,6 +661,26 @@
         }
       }
     },
+    "Kerberos": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kerberos"
+          }
+        }
+      }
+    },
+    "Kerberos ticket unavailable": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kerberos-Ticket konnte nicht angefordert werden"
+          }
+        }
+      }
+    },
     "Language": {
       "localizations": {
         "de": {
@@ -621,6 +721,26 @@
         }
       }
     },
+    "Magic Mount couldn't add this share.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Magic Mount konnte diese Freigabe nicht übernehmen."
+          }
+        }
+      }
+    },
+    "Magic Mount requests a ticket when you save this user.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Sichern fordert Magic Mount ein Ticket an."
+          }
+        }
+      }
+    },
     "Magic Mount: a share couldn't connect": {
       "localizations": {
         "de": {
@@ -641,12 +761,42 @@
         }
       }
     },
+    "Manage Without a Saved Account": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ohne gespeichertes Konto übernehmen"
+          }
+        }
+      }
+    },
+    "Manage as %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Als %@ übernehmen"
+          }
+        }
+      }
+    },
     "Minimize": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Im Dock ablegen"
+          }
+        }
+      }
+    },
+    "Mounted at %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eingehängt unter %@"
           }
         }
       }
@@ -701,12 +851,32 @@
         }
       }
     },
+    "No domain controller reachable. Are you in the office network or VPN?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein Domänencontroller erreichbar. Bist du im Firmennetz oder per VPN verbunden?"
+          }
+        }
+      }
+    },
     "No user yet for %@.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Noch kein Benutzer für %@."
+          }
+        }
+      }
+    },
+    "No valid ticket": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein gültiges Ticket"
           }
         }
       }
@@ -831,6 +1001,46 @@
         }
       }
     },
+    "Renew Now": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jetzt erneuern"
+          }
+        }
+      }
+    },
+    "Renew Ticket Automatically": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ticket automatisch erneuern"
+          }
+        }
+      }
+    },
+    "Request a Kerberos ticket in Users first.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fordere zuerst unter „Benutzer“ ein Kerberos-Ticket an."
+          }
+        }
+      }
+    },
+    "Requesting ticket…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ticket wird angefordert …"
+          }
+        }
+      }
+    },
     "Required": {
       "localizations": {
         "de": {
@@ -881,12 +1091,12 @@
         }
       }
     },
-    "Search Again": {
+    "Search for Shares": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Erneut suchen"
+            "value": "Freigaben suchen"
           }
         }
       }
@@ -1001,6 +1211,26 @@
         }
       }
     },
+    "Sign-in timed out. Check your connection and request a ticket again.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zeitüberschreitung bei der Anmeldung. Prüfe die Verbindung und fordere erneut ein Ticket an."
+          }
+        }
+      }
+    },
+    "Signed in as %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angemeldet als %@"
+          }
+        }
+      }
+    },
     "Start at Login": {
       "localizations": {
         "de": {
@@ -1031,12 +1261,52 @@
         }
       }
     },
+    "The Kerberos ticket could not be matched to this sign-in.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Kerberos-Ticket konnte dieser Anmeldung nicht zugeordnet werden."
+          }
+        }
+      }
+    },
+    "The account is locked.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Konto ist gesperrt."
+          }
+        }
+      }
+    },
     "The configuration can't be imported.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Die Konfiguration lässt sich nicht importieren."
+          }
+        }
+      }
+    },
+    "The domain doesn't know this user.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Benutzer ist in der Domäne nicht bekannt."
+          }
+        }
+      }
+    },
+    "The domain doesn't match. Try the name with the full domain, like name@ad.example.com.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Domäne stimmt nicht. Gib den vollständigen Namen ein, z. B. name@ad.example.com."
           }
         }
       }
@@ -1057,6 +1327,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Das Passwort für %@ wurde nicht gesichert."
+          }
+        }
+      }
+    },
+    "The password has expired. Change it first, for example on a Windows PC.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Passwort ist abgelaufen. Ändere es zuerst, zum Beispiel auf einem Windows-PC."
+          }
+        }
+      }
+    },
+    "The password is wrong.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Passwort ist falsch."
           }
         }
       }
@@ -1171,6 +1461,16 @@
         }
       }
     },
+    "Unknown User": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unbekannter Benutzer"
+          }
+        }
+      }
+    },
     "Updated: %@": {
       "localizations": {
         "de": {
@@ -1187,6 +1487,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Verwenden"
+          }
+        }
+      }
+    },
+    "Use your full sign-in name, such as name@ad.example.com.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib deinen vollständigen Anmeldenamen ein, z. B. name@ad.example.com."
           }
         }
       }
@@ -1217,6 +1527,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Benutzer"
+          }
+        }
+      }
+    },
+    "Valid until %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gültig bis %@"
           }
         }
       }
@@ -1307,6 +1627,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Deine Freigaben, immer verbunden."
+          }
+        }
+      }
+    },
+    "AD Domain": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AD-Domäne"
+          }
+        }
+      }
+    },
+    "Enter the AD domain, e.g. ad.example.com. macOS finds a controller via DNS.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib die AD-Domäne ein, z. B. ad.example.com. macOS sucht den Domänencontroller per DNS."
           }
         }
       }

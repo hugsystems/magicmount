@@ -10,7 +10,6 @@ final class AppSettings {
     private enum Key {
         static let showsMenuBarIcon = "showsMenuBarIcon"
         static let disconnectsOnQuit = "disconnectsOnQuit"
-        static let disconnectsWhenLost = "disconnectsWhenLost"
         static let hasOnboarded = "hasOnboarded"
         static let appleLanguages = "AppleLanguages"
         static let exportParts = "exportChoice"
@@ -34,11 +33,6 @@ final class AppSettings {
     /// Unmount every share when Magic Mount quits. On by default.
     var disconnectsOnQuit: Bool {
         didSet { defaults.set(disconnectsOnQuit, forKey: Key.disconnectsOnQuit) }
-    }
-
-    /// Unmount a server's shares when it stops answering, so the Finder doesn't ask. On by default.
-    var disconnectsWhenLost: Bool {
-        didSet { defaults.set(disconnectsWhenLost, forKey: Key.disconnectsWhenLost) }
     }
 
     var language: Language {
@@ -73,8 +67,6 @@ final class AppSettings {
         self.defaults = defaults
         showsMenuBarIcon = defaults.object(forKey: Key.showsMenuBarIcon) as? Bool ?? true
         disconnectsOnQuit = defaults.object(forKey: Key.disconnectsOnQuit) as? Bool ?? true
-        // Off by default: forcing a lost share off can cost unsaved work on a short Wi-Fi drop.
-        disconnectsWhenLost = defaults.object(forKey: Key.disconnectsWhenLost) as? Bool ?? false
         hasOnboarded = defaults.bool(forKey: Key.hasOnboarded)
         serverSort = ListSort(text: defaults.string(forKey: Key.serverSort))
         userSort = ListSort(text: defaults.string(forKey: Key.userSort))
@@ -88,7 +80,6 @@ final class AppSettings {
     /// The general settings for a configuration file.
     func fileSettings(startsAtLogin: Bool) -> ConfigFile.Settings {
         ConfigFile.Settings(startAtLogin: startsAtLogin, disconnectOnQuit: disconnectsOnQuit,
-                            disconnectWhenLost: disconnectsWhenLost,
                             showMenuBarIcon: showsMenuBarIcon, language: language.rawValue)
     }
 
@@ -98,7 +89,6 @@ final class AppSettings {
     func apply(_ settings: ConfigFile.Settings) -> Bool {
         if let isOn = settings.showMenuBarIcon { showsMenuBarIcon = isOn }
         if let isOn = settings.disconnectOnQuit { disconnectsOnQuit = isOn }
-        if let isOn = settings.disconnectWhenLost { disconnectsWhenLost = isOn }
         guard let code = settings.language, let new = Language(rawValue: code), new != language else { return false }
         language = new
         return true

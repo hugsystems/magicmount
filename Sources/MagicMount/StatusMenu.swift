@@ -42,6 +42,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             statusItem.button?.toolTip = Self.toolTip(for: store.health)
             _ = store.states
             _ = store.servers
+            _ = store.credentials
+            _ = store.externalMounts
+            _ = store.isSigningIn
             _ = appSettings.serverSort
             _ = store.serverErrors
             _ = store.busy
@@ -70,7 +73,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     private func build() {
         menu.removeAllItems()
-        if store.servers.isEmpty {
+        if store.isSigningIn {
+            menu.addItem(disabled(String(localized: "Requesting ticket\u{2026}")))
+        }
+        if store.servers.isEmpty && store.externalMounts.isEmpty {
             menu.addItem(disabled(String(localized: "No Servers")))
         }
         // Same order as the table in Settings.
@@ -105,12 +111,24 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             }
         }
 
+        if !store.externalMounts.isEmpty {
+            if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+            menu.addItem(Self.externalShares(store.externalMounts, credentials: store.credentials) { [weak self] mount, user in
+                guard let self, !self.store.adopt(mount, credential: user) else { return }
+                self.store.refresh()
+                let alert = NSAlert()
+                alert.messageText = String(localized: "Magic Mount couldn't add this share.")
+                alert.informativeText = String(localized: "Check the connection and the account for this server.")
+                alert.runModal()
+            })
+        }
+
         menu.addItem(.separator())
         let connectAll = ActionItem(String(localized: "Connect All")) { [weak self] in self?.store.connectAll() }
         connectAll.isEnabled = !store.servers.isEmpty
         menu.addItem(connectAll)
         let disconnectAll = ActionItem(String(localized: "Disconnect All")) { [weak self] in self?.store.disconnectAll() }
-        disconnectAll.isEnabled = store.hasConnectedShare
+        disconnectAll.isEnabled = store.hasConnectedShare || !store.busy.isEmpty || store.isSigningIn
         menu.addItem(disconnectAll)
 
         menu.addItem(.separator())
@@ -141,11 +159,42 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.autoenablesItems = false
     }
 
+    static func externalShares(_ mounts: [Volumes.Mount], credentials: [Credential],
+                               adopt: @escaping (Volumes.Mount, Credential?) -> Void) -> NSMenuItem {
+        let root = NSMenuItem(title: String(localized: "External Shares"), action: nil, keyEquivalent: "")
+        let list = NSMenu()
+        list.autoenablesItems = false
+        root.submenu = list
+        for mount in mounts {
+            let host = mount.host.contains(":") ? "[\(mount.host)]" : mount.host
+            let port = mount.port.map { ":\($0)" } ?? ""
+            let title = "\(host)\(port)/\(mount.share)"
+            let item = NSMenuItem(title: shortened(title, limit: 48), action: nil, keyEquivalent: "")
+            item.toolTip = title
+            let details = NSMenu()
+            details.autoenablesItems = false
+            item.submenu = details
+            list.addItem(item)
+
+            let account = mount.user.map { String(localized: "Signed in as \($0)") } ?? String(localized: "Unknown User")
+            details.addItem(.sectionHeader(title: account))
+            details.addItem(.sectionHeader(title: String(localized: "Mounted at \(mount.mountPoint.path)")))
+            details.addItem(ActionItem(String(localized: "Open in Finder")) { NSWorkspace.shared.open(mount.mountPoint) })
+            details.addItem(.separator())
+            details.addItem(ActionItem(String(localized: "Manage Without a Saved Account")) { adopt(mount, nil) })
+            for user in credentials where mount.matchesAccount(user) {
+                details.addItem(ActionItem(String(localized: "Manage as \(user.trimmedUser)")) { adopt(mount, user) })
+            }
+        }
+        return root
+    }
+
     /// The server as a small grey heading over its shares, without options.
     private func serverItem(for server: Server) -> NSMenuItem {
-        let title = Self.shortened(server.title)
+        let profile = store.profileName(server)
+        let title = Self.shortened(profile)
         let item = NSMenuItem.sectionHeader(title: title)
-        if title != server.title { item.toolTip = server.title }
+        if title != profile { item.toolTip = profile }
         return item
     }
 

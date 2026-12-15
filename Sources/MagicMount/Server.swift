@@ -119,6 +119,7 @@ struct Server: Codable, Identifiable, Hashable {
     var autoShares: [String] = []
     /// Came from a file without a user and none was chosen yet. Doesn't connect on its own.
     var needsUser = false
+    var suggestedUser: String? = nil
 
     /// Magic Mount speaks SMB only, whatever scheme was pasted.
     var parsedAddress: ServerAddress? {
@@ -137,12 +138,12 @@ struct Server: Codable, Identifiable, Hashable {
     }
 
     var connectsAnyAutomatically: Bool {
-        chosen.contains(where: connectsAutomatically)
+        (usesAllShares && chosen.isEmpty && connectsAllAutomatically) || chosen.contains(where: connectsAutomatically)
     }
 
     /// New shares connect automatically unless a chosen share is set to manual.
     var newSharesConnectAutomatically: Bool {
-        connectsAllAutomatically || chosen.allSatisfy(connectsAutomatically)
+        connectsAllAutomatically || (!chosen.isEmpty && chosen.allSatisfy(connectsAutomatically))
     }
 
     func isChosen(_ share: String) -> Bool {
@@ -232,7 +233,7 @@ struct Server: Codable, Identifiable, Hashable {
 
 extension Server {
     enum CodingKeys: String, CodingKey {
-        case id, address, credentialID, usesGuest, chosen, known, listed, usesAllShares, connectsAllAutomatically, autoShares, needsUser
+        case id, address, credentialID, usesGuest, chosen, known, listed, usesAllShares, connectsAllAutomatically, autoShares, needsUser, suggestedUser
     }
 
     /// Missing fields get their defaults, so a hand-written or partial file still loads.
@@ -249,6 +250,7 @@ extension Server {
         connectsAllAutomatically = try container.decodeIfPresent(Bool.self, forKey: .connectsAllAutomatically) ?? true
         autoShares = connectsAllAutomatically ? chosen
             : try container.decodeIfPresent([String].self, forKey: .autoShares) ?? []
+        suggestedUser = try container.decodeIfPresent(String.self, forKey: .suggestedUser)
         needsUser = try container.decodeIfPresent(Bool.self, forKey: .needsUser) ?? false
     }
 }

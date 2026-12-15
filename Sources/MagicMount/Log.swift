@@ -17,12 +17,12 @@ enum Log {
     }()
 
     static func info(_ message: String) {
-        logger.info("\(message, privacy: .public)")
+        logger.info("\(message, privacy: .private)")
         write("INFO ", message)
     }
 
     static func error(_ message: String) {
-        logger.error("\(message, privacy: .public)")
+        logger.error("\(message, privacy: .private)")
         write("ERROR", message)
     }
 
