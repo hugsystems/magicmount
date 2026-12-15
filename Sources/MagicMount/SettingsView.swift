@@ -17,7 +17,6 @@ struct GeneralSettings: View {
                         do { try LoginItem.set(enabled) } catch { startsAtLogin = LoginItem.isEnabled }
                     }
                 Toggle("Disconnect on Quit", isOn: $appSettings.disconnectsOnQuit)
-                Toggle("Disconnect When Unreachable", isOn: $appSettings.disconnectsWhenLost)
                 Toggle("Show Menu Bar Icon", isOn: $appSettings.showsMenuBarIcon)
                     .onChange(of: appSettings.showsMenuBarIcon) { _, _ in actions.menuBarIconChanged() }
                 if Updater.shared.isAvailable {
@@ -186,7 +185,7 @@ struct ServersSettings: View {
                          onAdd: { store.editingServer = Server() },
                          onEdit: { store.editingServer = $0 },
                          onRemove: { store.remove($0) },
-                         removalTitle: { String(localized: "Remove \u{201C}\($0.title)\u{201D}?") },
+                         removalTitle: { String(localized: "Remove \u{201C}\(store.profileName($0))\u{201D}?") },
                          header: AnyView(ShareMatrix.Titles(sort: $appSettings.serverSort))) { server in
                 // Like the menu: the server on top, its shares below, each with
                 // checkboxes that take effect right away.
@@ -195,7 +194,7 @@ struct ServersSettings: View {
                 VStack(alignment: .leading, spacing: 4) {
                     ShareMatrix.ServerRow(server: binding, names: names)
                     if names.isEmpty {
-                        Text(ShareMatrix.names(of: server).isEmpty ? LocalizedStringKey("No Shares") : LocalizedStringKey("No Access"))
+                        Text("No Shares")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(names, id: \.self) { name in
@@ -227,11 +226,9 @@ struct ServersSettings: View {
     }
 
     /// New shares, found since the last sort, go to the end.
-    /// Like the menu: shares this account may not open stay out of the list.
+    /// Unlike the menu, keep denied shares here with their access status.
     private func orderedNames(of server: Server) -> [String] {
-        let all = ShareMatrix.names(of: server).filter { name in
-            store.state(of: ServerShare(serverID: server.id, name: name, url: nil)) != .noAccess
-        }
+        let all = ShareMatrix.names(of: server)
         let sorted = (shareOrder[server.id] ?? []).filter { Server.list(all, contains: $0) }
         return sorted + all.filter { !Server.list(sorted, contains: $0) }
     }
@@ -268,6 +265,7 @@ struct SignInsSettings: View {
                             .foregroundStyle(.secondary))) { credential in
                 VStack(alignment: .leading, spacing: 3) {
                     Text(credential.user).fontWeight(.semibold)
+                    if credential.isActiveDirectory { TicketLabel(credential: credential, state: store.tickets.states[credential.id]) }
                     let servers = store.servers(using: credential).map(\.title)
                     if !servers.isEmpty {
                         // One after another, wrapping only when the line is full.

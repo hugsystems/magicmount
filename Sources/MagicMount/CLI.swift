@@ -20,7 +20,8 @@ enum CLI {
         static let unreachable: Int32 = 3
     }
 
-    /// How long the command line waits for an answer.
+    /// Leave time to send a timeout response before the client's socket expires.
+    static let handlerTimeout: TimeInterval = 110
     static let timeout: TimeInterval = 120
 
     struct Response: Codable {
@@ -127,7 +128,7 @@ enum CLI {
     private static func readPassword() -> String? {
         if isatty(0) != 0 {
             var buffer = [CChar](repeating: 0, count: 1024)
-            guard readpassphrase("Password: ", &buffer, buffer.count, RPP_REQUIRE_TTY) != nil else { return nil }
+            guard readpassphrase("Password: ", &buffer, buffer.count, RPP_STDIN) != nil else { return nil }
             let password = String(cString: buffer)
             buffer.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
             return password
@@ -244,16 +245,19 @@ final class CLIServer: @unchecked Sendable {
         let handler = handler
         let done = DispatchSemaphore(value: 0)
         let box = Locked(CLI.Response(output: "", status: CLI.Exit.failed))
-        Task { @MainActor in
+        let task = Task { @MainActor in
+            guard !Task.isCancelled else { return }
             box.value = await handler(request)
             done.signal()
         }
-        // A connect waits up to a minute for its jobs; more means something hangs.
-        guard done.wait(timeout: .now() + 120) == .success else {
-            close(client)
-            return
+        let response: CLI.Response
+        if done.wait(timeout: .now() + CLI.handlerTimeout) == .success {
+            response = box.value
+        } else {
+            task.cancel()
+            response = CLI.Response(output: "magicmount: Timed out waiting for the command.", status: CLI.Exit.failed)
         }
-        if let answer = try? JSONEncoder().encode(box.value) {
+        if let answer = try? JSONEncoder().encode(response) {
             _ = UnixSocket.write(client, answer)
         }
         close(client)

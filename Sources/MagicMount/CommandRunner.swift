@@ -9,6 +9,7 @@ struct CommandRunner {
     let showSettings: (SettingsTab) -> Void
     let applyMenuBarIcon: () -> Void
     var checkForUpdates: () -> Void = {}
+    var jobTimeout: Duration = .seconds(90)
 
     struct Failure: Error {
         let message: String
@@ -50,8 +51,7 @@ struct CommandRunner {
             default:
                 servers.forEach(store.connect)
             }
-            await waitForJobs(servers)
-            return try report(target, servers)
+            return try await connectionReport(target, servers)
 
         case .disconnect(let target):
             store.refresh()
@@ -62,12 +62,22 @@ struct CommandRunner {
             } else {
                 shares = servers.flatMap(store.shares(of:))
             }
-            var refused: [String] = []
-            for share in shares where store.state(of: share).isConnected {
-                if !(await store.disconnectNow(share)) { refused.append(share.name) }
+            if target == .all {
+                await store.disconnectAllNow()
+            } else {
+                if case .server = target {
+                    for server in servers {
+                        store.stopped.insert(server.id)
+                        store.invalidate(server.id)
+                        await store.jobs[server.id]?.value
+                    }
+                }
+                for share in shares { _ = await store.disconnectNow(share) }
             }
-            if !refused.isEmpty { throw Failure("Couldn't disconnect \(refused.joined(separator: ", ")). Is a file still open?") }
-            return try report(target, servers)
+            store.refresh()
+            let refused = shares.filter { store.state(of: $0).isConnected }.map(\.name)
+            guard refused.isEmpty else { throw Failure("Couldn't disconnect \(refused.joined(separator: ", ")). Is a file still open?") }
+            return servers.map { statusText(only: $0) }.joined(separator: "\n")
 
         case .findShares(let name):
             let server = try server(name)
@@ -79,33 +89,21 @@ struct CommandRunner {
 
         case .addServer(let address, let options):
             guard ServerAddress(address) != nil else { throw Failure("\u{201C}\(address)\u{201D} isn't a server address.") }
-            if let existing = store.server(named: address) {
-                throw Failure("\(existing.title) is already there. Use magicmount server edit.")
-            }
+
             var server = Server()
             server.address = address
-            // Like the editor: the user the most recently added server uses, or the last one added.
-            if options.signIn == nil {
-                server.credentialID = store.servers.last(where: { $0.credentialID != nil })?.credentialID
-                    ?? store.credentials.last?.id
-            }
             try apply(options, to: &server)
-            if options.shares.isEmpty {
-                // Like the editor: list the shares and choose them all.
-                if case .success(let names) = await store.findShares(on: server, credential: store.credential(for: server), password: nil) {
-                    server.merge(found: names)
-                }
-            }
+            guard !store.duplicate(server) else { throw Failure("This account already has a profile on this server.") }
+            server.normalize()
             store.save(server)
-            await waitForJobs([server])
-            return "Added \(server.title)\n" + statusText(only: store.servers.first { $0.id == server.id })
+            return try await connectionReport(.server(server.title), [server], prefix: "Added \(server.title)\n")
 
         case .editServer(let name, let options):
             var server = try server(name)
             try apply(options, to: &server)
+            guard !store.duplicate(server) else { throw Failure("This account already has a profile on this server.") }
             store.save(server)
-            await waitForJobs([server])
-            return statusText(only: store.servers.first { $0.id == server.id })
+            return try await connectionReport(.server(server.title), [server])
 
         case .removeServer(let name):
             let server = try server(name)
@@ -119,8 +117,7 @@ struct CommandRunner {
             if !Server.list(server.chosen, contains: share) { server.setChosen(true, share: share) }
             if !Server.list(server.known, contains: share) { server.known.append(share) }
             store.save(server)
-            await waitForJobs([server])
-            return statusText(only: store.servers.first { $0.id == server.id })
+            return try await connectionReport(.share(server: server.title, share: share), [server])
 
         case .removeShare(let name, let share):
             var server = try server(name)
@@ -135,27 +132,82 @@ struct CommandRunner {
             store.setAutomatic(isOn, share: share)
             return "\(share.name) connects automatically: \(isOn ? "on" : "off")"
 
+        case .listExternal:
+            store.refresh()
+            let mounts = store.externalMounts
+            if mounts.isEmpty { return "No external SMB mounts" }
+            return mounts.map { mount in
+                let host = mount.host.contains(":") ? "[\(mount.host)]" : mount.host
+                let port = mount.port.map { ":\($0)" } ?? ""
+                return "\(mount.mountPoint.path)\t\(host)\(port)/\(mount.share)\t\(mount.user ?? "-")"
+            }.joined(separator: "\n")
+
+        case .adopt(let path, let name):
+            store.refresh()
+            let point = CLI.resolve(path, in: directory).path
+            guard let mount = store.externalMounts.first(where: { $0.mountPoint.path == point }) else {
+                throw Failure("No external SMB mount at \(point). Run magicmount external list.")
+            }
+            let user = try name.map { try credential($0) }
+            guard store.adopt(mount, credential: user) else { throw Failure("Couldn't adopt \(point).") }
+            return "Adopted \(point)"
+
+        case .ticket(let name, let request):
+            let user = try credential(name)
+            guard user.isActiveDirectory else { throw Failure("\(name) isn't an Active Directory user.") }
+            if request {
+                guard store.hasPassword(user) else { throw Failure("Set a password for \(name) first.") }
+                // A background cache read can queue a manual request without setting busy.
+                // Supersede that read, but join an actual sign-in already in progress.
+                if store.tickets.states[user.id]?.busy != true {
+                    store.tickets.forget(user.id)
+                    store.tickets.check(user, store: store, manual: true)
+                }
+                return try await ticketResult(user)
+            }
+            let system = store.ticketSystem
+            let ticket = await Blocking.run { Kerberos.ticket(for: user, in: system.tickets()) }
+            let text = ticketText(user, ticket: ticket)
+            guard ticket != nil else { throw Failure(text) }
+            return text
+
         case .listUsers:
             if store.credentials.isEmpty { return "No users" }
             return store.credentials.map { credential in
                 let servers = store.servers(using: credential).map(\.title)
                 let password = store.hasPassword(credential) ? "" : " (no password)"
-                return credential.user + password + (servers.isEmpty ? "" : " — " + servers.joined(separator: ", "))
+                let description = credential.isActiveDirectory
+                    ? ticketText(credential, ticket: store.tickets.states[credential.id]?.ticket) : credential.user
+                return description + password + (servers.isEmpty ? "" : " — " + servers.joined(separator: ", "))
             }.joined(separator: "\n")
 
-        case .addUser(let name):
+        case .addUser(let name, let options):
             let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { throw Failure("A user name is required.") }
             guard store.credential(named: name) == nil else { throw Failure("\(name) is already there. Use magicmount user password.") }
             guard let password, !password.isEmpty else { throw Failure("A password is required.") }
-            guard store.save(Credential(user: name), password: password) else { throw Failure("The keychain didn't save the password.") }
-            return "Added \(name)"
+            let user = try configured(Credential(user: name), options: options, password: password)
+            guard store.save(user, password: password) else { throw Failure("The keychain didn't save the password.") }
+            return try await saved("Added \(name)", user: user)
+
+        case .editUser(let name, let options):
+            let original = try credential(name)
+            let replacement = options.newName == nil ? "" : (password ?? "")
+            guard options.newName == nil || !replacement.isEmpty else {
+                throw Failure("Renaming a user requires a fresh password.")
+            }
+            let user = try configured(original, options: options, password: replacement)
+            guard store.save(user, password: replacement) else { throw Failure("Couldn't save the user.") }
+            if user.isActiveDirectory && (!replacement.isEmpty || (original != user && user.renewsTicket)) {
+                return try await saved("Updated \(user.user)", user: user)
+            }
+            return "Updated \(user.user)"
 
         case .setPassword(let name):
             guard let credential = store.credential(named: name) else { throw Failure("There's no user \u{201C}\(name)\u{201D}.") }
             guard let password, !password.isEmpty else { throw Failure("A password is required.") }
             guard store.save(credential, password: password) else { throw Failure("The keychain didn't save the password. The old one stays.") }
-            return "Saved the password for \(credential.user)"
+            return try await saved("Saved the password for \(credential.user)", user: credential)
 
         case .removeUser(let name):
             guard let credential = store.credential(named: name) else { throw Failure("There's no user \u{201C}\(name)\u{201D}.") }
@@ -198,8 +250,6 @@ struct CommandRunner {
                 applyMenuBarIcon()
             case .disconnectOnQuit:
                 settings.disconnectsOnQuit = isOn
-            case .disconnectWhenLost:
-                settings.disconnectsWhenLost = isOn
             case .autoUpdate:
                 guard Updater.shared.isAvailable else { throw Failure("Updates need the app from a release.") }
                 Updater.shared.checksAutomatically = isOn
@@ -218,7 +268,6 @@ struct CommandRunner {
             let values: [(Command.Setting, Bool)] = [(.menuBarIcon, settings.showsMenuBarIcon),
                                                      (.startAtLogin, LoginItem.isEnabled),
                                                      (.disconnectOnQuit, settings.disconnectsOnQuit),
-                                                     (.disconnectWhenLost, settings.disconnectsWhenLost),
                                                      (.autoUpdate, Updater.shared.checksAutomatically)]
             return values.map { "\($0.0.rawValue): \($0.1 ? "on" : "off")" }.joined(separator: "\n")
 
@@ -260,7 +309,99 @@ struct CommandRunner {
 
     // MARK: Helpers
 
+    private func wait(for operation: String, while pending: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: jobTimeout)
+        while pending() {
+            guard ContinuousClock.now < deadline else { throw Failure("Timed out waiting for \(operation).") }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    private func ticketText(_ user: Credential, ticket: KerberosTicket?) -> String {
+        let state = store.tickets.states[user.id]
+        let dc = user.domainController.isEmpty ? "auto" : user.domainController
+        let target = user.useDomain && !user.domainController.isEmpty ? "domain" : "DC"
+        var text = "\(user.user) (AD, \(target): \(dc), auto-renew: \(user.renewsTicket ? "on" : "off"))"
+        if let ticket, ticket.expires > .now {
+            if ticket.principal.caseInsensitiveCompare(user.trimmedUser) != .orderedSame {
+                text += " signed in as \(ticket.principal)"
+            }
+            text += " ticket expires \(ticket.expires.ISO8601Format())"
+        } else {
+            text += " no valid ticket"
+        }
+        if state?.busy == true { text += " (requesting)" }
+        if let failure = state?.failure { text += " - \(failure.message)" }
+        else if store.tickets.isBlocked(user.id) { text += " - password rejected" }
+        return text
+    }
+
+    private func ticketResult(_ user: Credential) async throws -> String {
+        // The successful request itself can change the local ticket binding.
+        func currentUser() -> Credential? {
+            store.credentials.first { current in
+                var original = user
+                original.binding = current.binding
+                return original == current
+            }
+        }
+        try await wait(for: "a ticket for \(user.user)") {
+            currentUser() != nil && store.tickets.states[user.id]?.busy != false
+        }
+        guard let current = currentUser() else { throw Failure("The user changed during the request.") }
+        let state = store.tickets.states[user.id]
+        let text = ticketText(current, ticket: state?.ticket)
+        guard state?.failure == nil, (state?.ticket?.expires ?? .distantPast) > .now else { throw Failure(text) }
+        return text
+    }
+
+    private func saved(_ message: String, user: Credential) async throws -> String {
+        guard user.isActiveDirectory else { return message }
+        do {
+            return message + "\n" + (try await ticketResult(user))
+        } catch let failure as Failure {
+            throw Failure(message + "\n" + failure.message)
+        }
+    }
+
+    private func credential(_ name: String) throws -> Credential {
+        guard let user = store.credential(named: name) else { throw Failure("There's no user named \(name).") }
+        return user
+    }
+
+    private func configured(_ original: Credential, options: Command.UserOptions, password: String) throws -> Credential {
+        var user = original
+        if let name = options.newName {
+            user.user = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let other = store.credential(named: user.user), other.id != user.id {
+                throw Failure("\(user.user) is already there.")
+            }
+        }
+        if let ad = options.activeDirectory { user.isActiveDirectory = ad }
+        if user.isActiveDirectory {
+            if let controller = options.controller {
+                user.domainController = controller
+                user.useDomain = options.useDomain
+            }
+            if let renew = options.renew { user.renewsTicket = renew }
+        } else {
+            guard options.controller == nil, options.renew == nil else {
+                throw Failure("--domain, --dc and --auto-renew require an Active Directory user.")
+            }
+            user.domainController = ""
+            user.useDomain = false
+            user.renewsTicket = true
+        }
+        guard user.isComplete(password: password, hasSavedPassword: password.isEmpty && store.hasPassword(user)) else {
+            throw Failure("Check the user name, domain controller and saved password. Active Directory requires name@domain.example.")
+        }
+        return user
+    }
+
     private func server(_ name: String) throws -> Server {
+        if !name.contains("#"), store.profiles(at: name).count > 1 {
+            throw Failure("Multiple profiles. Use server#user or server#UUID from status.")
+        }
         guard let server = store.server(named: name) else { throw Failure("There's no server \u{201C}\(name)\u{201D}.") }
         return server
     }
@@ -310,27 +451,28 @@ struct CommandRunner {
         if let value = options.addsNewShares { server.usesAllShares = value }
     }
 
-    /// Waits until the servers' jobs are done, at most a minute.
-    private func waitForJobs(_ servers: [Server]) async {
-        try? await Task.sleep(for: .milliseconds(200))
-        let deadline = Date().addingTimeInterval(60)
-        while servers.contains(where: store.isBusy), Date() < deadline {
-            try? await Task.sleep(for: .milliseconds(250))
-        }
-    }
-
-    private func report(_ target: Command.Target, _ servers: [Server]) throws -> String {
-        let text = servers.map { server in statusText(only: store.servers.first { $0.id == server.id }) }.joined(separator: "\n")
-        let failed = servers.contains { server in
-            if case .share(_, let name) = target {
-                return store.shares(of: server).contains { share in
-                    guard share.name.caseInsensitiveCompare(name) == .orderedSame else { return false }
-                    if case .failed = store.state(of: share) { return true }
-                    return false
-                }
+    private func connectionReport(_ target: Command.Target, _ servers: [Server], prefix: String = "") async throws -> String {
+        try await wait(for: "shares to connect") { servers.contains(where: store.isBusy) }
+        store.refresh()
+        var lines: [String] = []
+        var failed = false
+        for original in servers {
+            guard let server = store.servers.first(where: { $0.id == original.id }) else {
+                throw Failure("\(original.title) was removed during the connection.")
             }
-            return store.serverErrors[server.id] != nil
+            lines.append(statusText(only: server))
+            let shares: [ServerShare]
+            if case .share(_, let name) = target {
+                shares = [try share(named: name, on: server)]
+            } else {
+                shares = store.shares(of: server)
+                if store.serverErrors[server.id] != nil { failed = true }
+            }
+            if shares.isEmpty || shares.contains(where: { !store.state(of: $0).isConnected }) {
+                failed = true
+            }
         }
+        let text = prefix + lines.joined(separator: "\n")
         if failed { throw Failure(text) }
         return text
     }
@@ -343,6 +485,7 @@ struct CommandRunner {
             let signIn = store.credential(for: server)?.user
                 ?? (server.needsUser ? "no user" : (server.signsInAsGuest ? "guest" : "macOS"))
             var head = "\(server.title) (\(signIn))"
+            if store.profiles(at: server.address).count > 1 { head += "  \(server.title)#\(server.id)" }
             if let error = store.serverErrors[server.id] {
                 head += " — \(error.message)"
             } else if store.unreachable.contains(server.id) {
@@ -398,7 +541,7 @@ struct CommandRunner {
                     case .connected(let url): name = "connected"; mount = url.path
                     case .connecting: name = "connecting"
                     case .failed(let failure): name = "failed"; error = failure
-                    case .noAccess: name = "noAccess"
+                    case .noAccess: name = "noAccess"; error = .noAccess
                     case .disconnected: break
                     }
                     return ShareInfo(name: share.name, state: name, mountPoint: mount,

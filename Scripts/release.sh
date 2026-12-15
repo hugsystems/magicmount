@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds a signed, notarized release of Magic Mount into build/release/:
-#   MagicMount-<version>.zip, appcast.xml, and updates Casks/magicmount.rb.
+#   MagicMount-<version>.zip and appcast.xml.
 #
 # Usage: Scripts/release.sh <version>            e.g. Scripts/release.sh 1.0.0
 #
@@ -114,43 +114,7 @@ cat > "$OUT/appcast.xml" <<XML
 XML
 xmllint --noout "$OUT/appcast.xml"
 
-step "Update Casks/magicmount.rb"
-mkdir -p Casks
-cat > Casks/magicmount.rb <<RUBY
-cask "magicmount" do
-  version "$VERSION"
-  sha256 "$SHA256"
-
-  url "$REPO_URL/releases/download/v#{version}/MagicMount-#{version}.zip"
-  name "Magic Mount"
-  desc "Menu bar app that keeps SMB shares connected"
-  homepage "$REPO_URL"
-
-  livecheck do
-    url :url
-    strategy :github_latest
-  end
-
-  auto_updates true
-  depends_on macos: :sonoma
-
-  app "Magic Mount.app"
-  binary "#{appdir}/Magic Mount.app/Contents/MacOS/MagicMount", target: "magicmount"
-
-  uninstall quit: "systems.hug.magicmount"
-
-  zap trash: [
-    "~/Library/Application Support/Magic Mount",
-    "~/Library/Caches/systems.hug.magicmount",
-    "~/Library/HTTPStorages/systems.hug.magicmount",
-    "~/Library/Preferences/systems.hug.magicmount.plist",
-  ]
-end
-RUBY
-ruby -c Casks/magicmount.rb >/dev/null
-
 step "Done"
 echo "version   $VERSION ($BUILD)"
 echo "zip       $ZIP ($LENGTH bytes, sha256 $SHA256)"
 echo "appcast   $OUT/appcast.xml"
-echo "cask      Casks/magicmount.rb"
