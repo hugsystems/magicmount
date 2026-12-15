@@ -11,17 +11,43 @@ RELEASE = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_version_does_not_leak_into_unsigned_build(self):
+        before_signing, signing = RELEASE.split("- name: Build, sign, notarize")
+        self.assertNotIn('echo "VERSION=$VERSION" >> "$GITHUB_ENV"', before_signing)
+        self.assertIn('echo "version=$VERSION" >> "$GITHUB_OUTPUT"', before_signing)
+        self.assertIn('VERSION: ${{ steps.version.outputs.version }}', signing.split("run:")[0])
+
     def test_release_only_merged_main_or_manual(self):
-        self.assertIn("pull_request_target:\n    branches: [main]\n    types: [closed]", RELEASE)
-        self.assertIn("github.event.pull_request.merged == true", RELEASE)
+        self.assertIn("push:\n    branches: [main]", RELEASE)
+        self.assertIn('commits/$GITHUB_SHA/pulls', RELEASE)
+        self.assertIn("needs.gate.outputs.publish == 'true'", RELEASE)
+        self.assertIn('RELEASE_SHA: ${{ github.sha }}', RELEASE)
+        self.assertIn('if [ "$GITHUB_EVENT_NAME" = push ]; then', RELEASE)
+        self.assertIn('id: publish\n        env:\n          VERSION: ${{ steps.version.outputs.version }}', RELEASE)
         self.assertIn("github.ref == 'refs/heads/main'", RELEASE)
         self.assertIn("workflow_dispatch:", RELEASE)
         self.assertIn("queue: max", RELEASE)
         self.assertNotIn("pull_request.head", RELEASE)
-        self.assertNotRegex(RELEASE, r"(?m)^\s*(push|pull_request):")
+        self.assertNotRegex(RELEASE, r"(?m)^\s*(pull_request_target|pull_request):")
         self.assertIn('target_commitish="$RELEASE_SHA"', RELEASE)
         self.assertIn('VERSION: ${{ needs.release.outputs.version }}', RELEASE)
         self.assertNotRegex(RELEASE, r"release delete|--cleanup-tag|git push .*--delete|-X DELETE")
+
+    def test_gate_requires_exact_merge_in_this_repo(self):
+        import json
+        import sys
+        code = textwrap.dedent(RELEASE.split("python3 -c '", 1)[1].split("' >>", 1)[0])
+        base = {"ref": "main", "repo": {"full_name": "test/repo"}}
+        pr = dict(merged_at="2026-01-01", merge_commit_sha="merge", base=base)
+        for pages, expected in [([[], [pr]], "true"), ([[]], "false"),
+                                ([[dict(pr, merged_at=None)]], "false"),
+                                ([[dict(pr, merge_commit_sha="head")]], "false"),
+                                ([[dict(pr, base=dict(base, ref="dev"))]], "false"),
+                                ([[dict(pr, base=dict(base, repo={"full_name": "other/repo"}))]], "false")]:
+            result = subprocess.run([sys.executable, "-c", code], text=True, check=True,
+                                    input=json.dumps(pages), capture_output=True,
+                                    env=dict(os.environ, GITHUB_SHA="merge", GITHUB_REPOSITORY="test/repo"))
+            self.assertEqual(result.stdout.strip(), "publish=" + expected)
 
     def test_cask_is_independently_retryable_after_publication(self):
         self.assertIn("\n  cask:\n    needs: release", RELEASE)

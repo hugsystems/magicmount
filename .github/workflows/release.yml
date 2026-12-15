@@ -2,9 +2,8 @@ name: Release
 
 # Use only the merged commit on main, never the PR head or PR-supplied scripts.
 on:
-  pull_request_target:
+  push:
     branches: [main]
-    types: [closed]
   workflow_dispatch:
     inputs:
       version:
@@ -20,11 +19,40 @@ concurrency:
   queue: max
 
 jobs:
+  gate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo 'publish=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # An associated PR alone is not enough: require the actual merge SHA.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            python3 -c '
+          import json, os, sys
+          merged = any(
+              pr["merged_at"] and pr["merge_commit_sha"] == os.environ["GITHUB_SHA"]
+              and pr["base"]["ref"] == "main"
+              and pr["base"]["repo"]["full_name"] == os.environ["GITHUB_REPOSITORY"]
+              for page in json.load(sys.stdin) for pr in page
+          )
+          print("publish=" + str(merged).lower())
+          ' >> "$GITHUB_OUTPUT"
+
   release:
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'main'))
+    needs: gate
+    if: needs.gate.outputs.publish == 'true'
     runs-on: xcode-27
     timeout-minutes: 60
     outputs:
@@ -32,7 +60,7 @@ jobs:
       release_id: ${{ steps.publish.outputs.id }}
       sha256: ${{ steps.publish.outputs.sha256 }}
     env:
-      RELEASE_SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.pull_request.merge_commit_sha }}
+      RELEASE_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -53,7 +81,7 @@ jobs:
           latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')"
           VERSION="$(python3 Scripts/release_version.py "$latest" "$REQUESTED")"
           # A rerun or an out-of-order event must not publish older code as newer.
-          if [ "$GITHUB_EVENT_NAME" = pull_request_target ]; then
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
             test "$(git rev-parse "$latest^{commit}")" != "$RELEASE_SHA"
             git merge-base --is-ancestor "$latest" "$RELEASE_SHA"
           fi
@@ -65,7 +93,6 @@ jobs:
           tags="$(git ls-remote --tags origin "refs/tags/v$VERSION")"
           test -z "$tags" || { echo "::error::Tag already exists"; exit 1; }
 
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Select Xcode
@@ -103,6 +130,7 @@ jobs:
 
       - name: Build, sign, notarize
         env:
+          VERSION: ${{ steps.version.outputs.version }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: Scripts/release.sh "$VERSION"
@@ -111,6 +139,7 @@ jobs:
       - name: Upload and publish a new release
         id: publish
         env:
+          VERSION: ${{ steps.version.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           zip="MagicMount-$VERSION.zip"
